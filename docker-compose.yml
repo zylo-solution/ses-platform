@@ -1,0 +1,91 @@
+# One command:  docker compose up --build
+# Dashboard: http://localhost:3000   API: http://localhost:8000/docs
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: outreach
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-outreach}
+      POSTGRES_DB: outreach
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U outreach -d outreach"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://outreach:${POSTGRES_PASSWORD:-outreach}@postgres:5432/outreach
+      REDIS_URL: redis://redis:6379/0
+      WORKER_MODE: celery
+      DATA_DIR: /app/data
+    volumes:
+      - appdata:/app/data   # uploaded lead files; shared with the worker
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    # Worker + beat in one container. Beat fires the send-engine tick; the worker also runs lead imports.
+    command: ["celery", "-A", "app.celery_app", "worker", "-B", "-s", "/tmp/celerybeat-schedule", "--loglevel=info", "--concurrency=4"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: postgresql://outreach:${POSTGRES_PASSWORD:-outreach}@postgres:5432/outreach
+      REDIS_URL: redis://redis:6379/0
+      WORKER_MODE: celery
+      DATA_DIR: /app/data
+    volumes:
+      - appdata:/app/data
+    depends_on:
+      backend:
+        condition: service_healthy   # the API creates the tables on first boot
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        # The browser calls the API directly, so this must be reachable from your browser.
+        NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    depends_on:
+      - backend
+
+volumes:
+  pgdata:
+  redisdata:
+  appdata:
