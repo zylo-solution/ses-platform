@@ -153,6 +153,31 @@ export interface CampaignInput {
   max_per_day: number;
   rate_per_minute: number;
   bounce_threshold: number | null;
+  pacing_mode: PacingMode;
+  delay_min: number;
+  delay_max: number;
+  jitter_percent: number;
+  unsub_footer: boolean;
+}
+
+export type PacingMode = "auto" | "custom" | "sender";
+
+export interface PacingEstimate {
+  mode: PacingMode;
+  window_seconds: number;
+  mailboxes: number;
+  capacity: number;
+  target: number;
+  expected_per_day: number;
+  gap_seconds: number | null;
+  gap_min_seconds: number | null;
+  gap_max_seconds: number | null;
+  mailbox_gap_seconds: number | null;
+  mailbox_gap_min_seconds: number | null;
+  mailbox_gap_max_seconds: number | null;
+  per_mailbox_per_day: number;
+  hours_to_finish_day: number | null;
+  warnings: string[];
 }
 
 export interface Campaign extends CampaignInput {
@@ -164,6 +189,7 @@ export interface Campaign extends CampaignInput {
   end_at: string | null;
   effective_bounce_threshold: number;
   throttle_until: string | null;
+  next_send_at: string | null;
   created_at: string | null;
   started_at: string | null;
   completed_at: string | null;

@@ -18,9 +18,10 @@ from ..config import settings
 from ..db import SessionLocal, utcnow
 from ..models import Campaign, CampaignLead, Lead, SenderAccount
 from ..security import make_token
+from . import pacing
 from .events import bump, is_suppressed
 from .mailer import RateGate, send_with_backoff
-from .render import build_message, lead_context, render_email
+from .render import build_message, lead_context, render_email, sender_context
 
 log = logging.getLogger("outreach.engine")
 
@@ -165,6 +166,30 @@ async def process_campaign(campaign_id: int, budget: int) -> int:
         ]
         n = min(n, len(available))
 
+        # ---- pacing: decide whether an email is due now and how long to wait afterwards
+        mode = camp.pacing_mode if camp.pacing_mode in pacing.MODES else "sender"
+        usable = [x for x in senders if sender_sent_today(x, day_key) < effective_daily_limit(x, today)]
+        gap: float | None = None  # seconds between any two emails of this campaign
+        box_cooldown: tuple[float, float] | None = None  # (min, max) seconds a mailbox rests after sending
+        if mode in ("auto", "custom") and usable:
+            jitter = pacing.clamp_jitter(camp.jitter_percent)
+            if mode == "auto":
+                capacity = sum(effective_daily_limit(x, today) for x in usable)
+                gap = pacing.auto_gap(camp.max_per_day, camp.window_start, camp.window_end, rate, capacity)
+                if gap:
+                    # a mailbox must be free again by its next turn, so it rests a bit less than a full round
+                    rest = gap * len(usable) * 0.6
+                    box_cooldown = (rest * (1 - jitter), rest)
+            else:
+                lo = min(camp.delay_min or 0, camp.delay_max or 0)
+                hi = max(camp.delay_min or 0, camp.delay_max or 0)
+                gap = max(((lo + hi) / 2) / len(usable), 60 / rate)
+                box_cooldown = (lo, hi)
+            if gap is None or (camp.next_send_at and now < camp.next_send_at):
+                n = 0
+            else:
+                n = min(n, max(1, int(settings.ENGINE_TICK_SECONDS / gap)))
+
         if n <= 0:
             # Nothing can be sent now; still detect an exhausted queue so the campaign completes.
             if in_flight == 0:
@@ -205,10 +230,19 @@ async def process_campaign(campaign_id: int, budget: int) -> int:
             row.claimed_at = now
             snd.next_available_at = now + STUCK_AFTER  # reserved until the send finishes
         camp.rr_index = (camp.rr_index + len(rows)) % 1_000_000
+        if gap is not None:
+            # Schedule from the previous slot (not from "now") so tick latency doesn't slow the day down,
+            # but never try to catch up more than one slot after a pause or an idle period.
+            base = max(camp.next_send_at or now, now - timedelta(seconds=gap))
+            wait = sum(pacing.jittered(gap, pacing.clamp_jitter(camp.jitter_percent)) for _ in rows)
+            camp.next_send_at = base + timedelta(seconds=wait)
         await s.commit()
         row_ids = [r.id for r in rows]
 
-    results = await asyncio.gather(*(_send_one(rid) for rid in row_ids), return_exceptions=True)
+    cooldowns = [random.uniform(*box_cooldown) if box_cooldown else None for _ in row_ids]
+    results = await asyncio.gather(
+        *(_send_one(rid, cd) for rid, cd in zip(row_ids, cooldowns)), return_exceptions=True
+    )
     for rid, res in zip(row_ids, results):
         if isinstance(res, Exception):
             log.error("Unexpected error sending campaign_lead %s: %r", rid, res)
@@ -232,7 +266,7 @@ async def _requeue_after_crash(row_id: int) -> None:
             await s.commit()
 
 
-async def _send_one(row_id: int) -> None:
+async def _send_one(row_id: int, pace_cooldown: float | None = None) -> None:
     async with SessionLocal() as s:
         row = await s.get(CampaignLead, row_id)
         if not row or row.status != "sending":
@@ -254,18 +288,22 @@ async def _send_one(row_id: int) -> None:
             camp.subject,
             camp.body,
             camp.is_html,
-            lead_context(lead),
+            {**lead_context(lead), **sender_context(sender)},
             make_token(row.id),
             seed=row.id,
             track_opens=camp.track_opens,
             track_clicks=camp.track_clicks,
+            auto_footer=camp.unsub_footer is not False,
         )
         msg = build_message(sender, row.email, subject, text, html, unsub_url)
 
         await _gate.wait()
         result = await send_with_backoff(sender, msg)
         now = utcnow()
-        cooldown = random.uniform(min(sender.min_delay, sender.max_delay), max(sender.min_delay, sender.max_delay))
+        if pace_cooldown is not None:  # campaign-level pacing (auto / custom)
+            cooldown = pace_cooldown
+        else:  # "sender" mode: the mailbox's own delay range
+            cooldown = random.uniform(min(sender.min_delay, sender.max_delay), max(sender.min_delay, sender.max_delay))
 
         if result.ok:
             row.status = "sent"

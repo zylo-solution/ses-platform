@@ -183,6 +183,25 @@ max-per-day and emails-per-minute, the sender's daily limit and cool-down, and t
 backs off (30s, 60s, … up to 15 min; 1 hour for a daily-quota error). Pause/Stop take effect on the
 next engine tick (`ENGINE_TICK_SECONDS`, 2s by default).
 
+### Time between emails (pacing)
+
+Chosen per campaign on the Schedule step:
+
+- **Automatic** (default): the daily number is spread evenly over the sending window, so the gap is
+  `window length / emails per day` (300 a day over 08:00-17:00 = one email every 1 min 48 s). Mailboxes
+  take turns, so each one waits `gap x number of mailboxes`. Every gap is varied by a random +-30%
+  (adjustable, 0-90%).
+- **Custom delay**: each mailbox waits a random time between your minimum and maximum after every email.
+- **Per-mailbox settings**: each mailbox uses the min/max delay saved on its Sender account.
+
+The wizard shows the resulting gap, per-mailbox gap and expected emails per day, and warns when the
+settings can't reach the daily number (mailbox limits too low, delay too long, rate limit too low).
+The daily maximum, each mailbox's daily limit and the safety rate limit are hard caps in every mode.
+
+`{{sender_name}}` in the subject or body becomes the From name of the mailbox that sends that email.
+The automatic unsubscribe line can be switched off per campaign; the `List-Unsubscribe` headers are
+still sent.
+
 ### Tracking
 
 Open and click tracking are off by default and only available for rich-text emails. Keep them off
@@ -196,8 +215,9 @@ deliverability, and open numbers are unreliable anyway (Apple Mail Privacy Prote
 - Put the backend and frontend behind HTTPS (Caddy, nginx, Cloudflare). Set `PUBLIC_BASE_URL`,
   `FRONTEND_URL` and `NEXT_PUBLIC_API_URL` (the last one is baked in at frontend build time, so
   rebuild the frontend image after changing it).
-- Tables are created automatically on first start. There is no migration tool included; if you
-  change `models.py` later, add Alembic or alter the tables by hand.
+- Tables are created automatically on first start, and columns added in later versions are added in
+  place on startup (`ADDED_COLUMNS` in `backend/app/db.py`). There is no full migration tool; for other
+  schema changes add Alembic or alter the tables by hand.
 - Back up the `pgdata` volume. Uploaded files are deleted after a successful import.
 - You are responsible for complying with CAN-SPAM / CASL / GDPR and the AWS Acceptable Use Policy:
   include a physical postal address in your emails and only mail contacts you may lawfully contact.

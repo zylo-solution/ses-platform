@@ -9,6 +9,19 @@ export function fmtNum(n: number | null | undefined): string {
   return (n ?? 0).toLocaleString();
 }
 
+/** 108 -> "1 min 48 s", 3000 -> "50 min", 5400 -> "1 h 30 min", 0.4 -> "under 1 s" */
+export function fmtDuration(seconds: number | null | undefined): string {
+  if (seconds === null || seconds === undefined || !Number.isFinite(seconds)) return "–";
+  if (seconds < 1) return seconds <= 0 ? "0 s" : "under 1 s";
+  const total = Math.round(seconds);
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  if (h) return m ? `${h} h ${m} min` : `${h} h`;
+  if (m) return s && m < 10 ? `${m} min ${s} s` : `${m} min`;
+  return `${s} s`;
+}
+
 export function fmtCompact(n: number): string {
   if (Math.abs(n) < 10000) return n.toLocaleString();
   return Intl.NumberFormat(undefined, { notation: "compact", maximumFractionDigits: 1 }).format(n);

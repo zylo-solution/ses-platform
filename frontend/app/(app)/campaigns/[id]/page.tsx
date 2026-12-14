@@ -20,7 +20,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useDebounced, usePolling } from "@/hooks/use-polling";
 import { api, qs } from "@/lib/api";
 import type { Campaign, CampaignLeadRow, Paged, Sender } from "@/lib/types";
-import { errMsg, fmtDateTime, fmtNum } from "@/lib/utils";
+import { errMsg, fmtDateTime, fmtDuration, fmtNum } from "@/lib/utils";
 
 const STATUS_TABS = ["all", "queued", "sent", "delivered", "bounced", "unsubscribed", "failed", "complained", "skipped", "opened"];
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
@@ -189,6 +189,13 @@ export default function CampaignDetailPage() {
               </Detail>
               <Detail label="Max per day">{fmtNum(c.max_per_day)}</Detail>
               <Detail label="Rate limit">{fmtNum(c.rate_per_minute)} / minute</Detail>
+              <Detail label="Pacing">
+                {c.pacing_mode === "auto"
+                  ? `Automatic, ±${c.jitter_percent}% random`
+                  : c.pacing_mode === "custom"
+                    ? `Custom, ${fmtDuration(c.delay_min)}–${fmtDuration(c.delay_max)} per mailbox`
+                    : "Each mailbox's own delay"}
+              </Detail>
               <Detail label="Bounce threshold">{c.effective_bounce_threshold}%</Detail>
               <Detail label="Other outcomes">
                 {fmtNum(s.failed)} failed · {fmtNum(s.complained)} complaints · {fmtNum(s.skipped)} skipped · {fmtNum(s.clicked)} clicks

@@ -11,7 +11,7 @@ DATA = HERE / "ses-outreach-smoke-data"
 shutil.rmtree(DATA, ignore_errors=True)
 os.environ.update(DATA_DIR=str(DATA), DATABASE_URL="", REDIS_URL="", SES_SMTP_HOST="127.0.0.1", SES_SMTP_PORT="1025",
                   ENGINE_TICK_SECONDS="0.3", SNS_VERIFY_SIGNATURE="false", BOUNCE_MIN_SAMPLE="5",
-                  ADMIN_PASSWORD="pw-smoke", SES_MAX_SEND_RATE="50", PUBLIC_BASE_URL="http://test")
+                  ADMIN_PASSWORD="pw-smoke", SES_MAX_SEND_RATE="50", SES_SMTP_USER="", SES_SMTP_PASS="", SECRET_KEY="smoke-test-key", PUBLIC_BASE_URL="http://test")
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import httpx
@@ -90,7 +90,7 @@ async def main():
             body = '<p>{Hi|Hello|Hey} {{first_name|there}},</p><p>Saw {{company_name}} ({{mc_number}}) in {{city}}, {{state}} with {{fleet_size}} trucks. <a href="https://example.com/x?a=1&amp;b=2">Rates</a></p>'
             base = {"name": "TX lanes", "list_ids": [lid], "subject": "{Quick|Fast} question for {{company_name}}", "body": body, "is_html": True,
                     "track_opens": True, "track_clicks": True, "sender_ids": sids, "timezone": "America/New_York", "active_days": [0,1,2,3,4,5,6],
-                    "window_start": "00:00", "window_end": "23:59", "max_per_day": 1000, "rate_per_minute": 3000}
+                    "window_start": "00:00", "window_end": "23:59", "max_per_day": 1000, "rate_per_minute": 3000, "pacing_mode": "sender"}
             pv = (await c.post("/api/campaigns/preview", json={"subject": base["subject"], "body": body, "is_html": True, "list_ids": [lid]})).json()
             check("{{" not in pv["html"] and "{Hi" not in pv["html"] and "question for Carrier" in pv["subject"] or "Acme" in pv["subject"], "preview rendered", json.dumps(pv)[:400])
             camp = (await c.post("/api/campaigns", json=base)).json()

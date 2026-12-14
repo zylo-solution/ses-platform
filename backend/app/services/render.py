@@ -67,6 +67,13 @@ def lead_context(lead) -> dict:
     return ctx
 
 
+def sender_context(sender) -> dict:
+    """{{sender_name}} / {{sender_email}}: the mailbox this particular email is sent from."""
+    name = (getattr(sender, "from_name", "") or "").strip()
+    email = getattr(sender, "email", "") or ""
+    return {"sender_name": name or email.split("@")[0], "sender_email": email}
+
+
 def html_to_text(html: str) -> str:
     text = re.sub(r"(?is)<(script|style)\b.*?</\1>", "", html)
     text = re.sub(
@@ -92,8 +99,13 @@ def render_email(
     seed: int | None = None,
     track_opens: bool = False,
     track_clicks: bool = False,
+    auto_footer: bool = True,
 ) -> tuple[str, str, str | None, str]:
-    """Returns (subject, text_body, html_body_or_None, unsubscribe_url)."""
+    """Returns (subject, text_body, html_body_or_None, unsubscribe_url).
+
+    auto_footer=False leaves the body without a visible unsubscribe line when the template has none;
+    the List-Unsubscribe headers are still added by build_message().
+    """
     rng = random.Random(seed)
     base = settings.public_url
     unsub_url = f"{base}/unsubscribe/{token}" if token else f"{base}/unsubscribe/preview"
@@ -102,7 +114,7 @@ def render_email(
     out_subject = merge(spin(subject or "", rng), ctx)
     out_subject = re.sub(r"[\r\n]+", " ", out_subject).strip()
 
-    has_unsub = "unsubscribe_link" in (body or "")
+    has_unsub = "unsubscribe_link" in (body or "") or not auto_footer
     out_body = merge(spin(body or "", rng), ctx, escape=is_html)
 
     if not is_html:

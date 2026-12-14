@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from sqlalchemy import event
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -41,8 +41,33 @@ async def get_session():
         yield session
 
 
+# Columns added after the first release: (table, column, SQL type, default for existing rows).
+# create_all() never alters existing tables, so these are added in place on startup.
+_TRUE = "1" if settings.is_sqlite else "TRUE"
+ADDED_COLUMNS = [
+    ("campaigns", "pacing_mode", "VARCHAR(10)", "'sender'"),  # existing campaigns keep per-mailbox delays
+    ("campaigns", "delay_min", "INTEGER", "60"),
+    ("campaigns", "delay_max", "INTEGER", "180"),
+    ("campaigns", "jitter_percent", "INTEGER", "30"),
+    ("campaigns", "unsub_footer", "BOOLEAN", _TRUE),
+    ("campaigns", "next_send_at", "TIMESTAMP", None),
+]
+
+
+def _add_missing_columns(conn) -> None:
+    inspector = inspect(conn)
+    for table, column, sql_type, default in ADDED_COLUMNS:
+        existing = {c["name"] for c in inspector.get_columns(table)}
+        if column not in existing:
+            ddl = f"ALTER TABLE {table} ADD COLUMN {column} {sql_type}"
+            if default is not None:
+                ddl += f" DEFAULT {default}"
+            conn.execute(text(ddl))
+
+
 async def init_db() -> None:
     from . import models  # noqa: F401  (register tables)
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        await conn.run_sync(_add_missing_columns)

@@ -14,9 +14,10 @@ from ..config import settings
 from ..db import SessionLocal, get_session, iso, utcnow
 from ..models import Campaign, CampaignLead, Lead, SenderAccount, StatBucket, Suppression
 from ..security import require_auth
-from ..services.engine import to_utc_naive
+from ..services import pacing
+from ..services.engine import effective_daily_limit, sender_day_key, to_utc_naive
 from ..services.events import totals, totals_by_campaign
-from ..services.render import SAMPLE_CONTEXT, lead_context, render_email
+from ..services.render import SAMPLE_CONTEXT, lead_context, render_email, sender_context
 
 router = APIRouter(prefix="/api/campaigns", tags=["campaigns"], dependencies=[Depends(require_auth)])
 
@@ -41,6 +42,23 @@ class CampaignIn(BaseModel):
     max_per_day: int = Field(default=500, ge=1, le=1_000_000)
     rate_per_minute: int = Field(default=10, ge=1, le=3000)
     bounce_threshold: float | None = Field(default=None, ge=0.1, le=100)
+    pacing_mode: str = Field(default="auto", pattern="^(auto|custom|sender)$")
+    delay_min: int = Field(default=60, ge=0, le=86400)  # seconds per mailbox (custom mode)
+    delay_max: int = Field(default=180, ge=0, le=86400)
+    jitter_percent: int = Field(default=30, ge=0, le=90)
+    unsub_footer: bool = True
+
+
+class PacingIn(BaseModel):
+    pacing_mode: str = Field(default="auto", pattern="^(auto|custom|sender)$")
+    sender_ids: list[int] = []
+    max_per_day: int = Field(default=500, ge=1, le=1_000_000)
+    rate_per_minute: int = Field(default=10, ge=1, le=3000)
+    window_start: str = Field(default="08:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    window_end: str = Field(default="17:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
+    delay_min: int = Field(default=60, ge=0, le=86400)
+    delay_max: int = Field(default=180, ge=0, le=86400)
+    jitter_percent: int = Field(default=30, ge=0, le=90)
 
 
 class AudienceIn(BaseModel):
@@ -54,6 +72,8 @@ class PreviewIn(BaseModel):
     body: str = ""
     is_html: bool = False
     list_ids: list[int] = []
+    sender_ids: list[int] = []
+    unsub_footer: bool = True
 
 
 def compute_stats(camp: Campaign, t: dict[str, int]) -> dict:
@@ -95,6 +115,12 @@ def serialize(camp: Campaign, t: dict[str, int]) -> dict:
         "active_days": camp.active_days or [], "window_start": camp.window_start, "window_end": camp.window_end,
         "max_per_day": camp.max_per_day, "rate_per_minute": camp.rate_per_minute,
         "bounce_threshold": camp.bounce_threshold,
+        "pacing_mode": camp.pacing_mode if camp.pacing_mode in pacing.MODES else "sender",
+        "delay_min": camp.delay_min if camp.delay_min is not None else 60,
+        "delay_max": camp.delay_max if camp.delay_max is not None else 180,
+        "jitter_percent": camp.jitter_percent if camp.jitter_percent is not None else 30,
+        "unsub_footer": camp.unsub_footer is not False,
+        "next_send_at": iso(camp.next_send_at) if camp.status == "running" and camp.next_send_at and camp.next_send_at > utcnow() else None,
         "effective_bounce_threshold": camp.bounce_threshold if camp.bounce_threshold is not None else settings.BOUNCE_THRESHOLD_PERCENT,
         "throttle_until": iso(camp.throttle_until) if camp.throttle_until and camp.throttle_until > utcnow() else None,
         "created_at": iso(camp.created_at), "started_at": iso(camp.started_at), "completed_at": iso(camp.completed_at),
@@ -136,6 +162,13 @@ def _apply(camp: Campaign, data: CampaignIn) -> None:
     camp.window_start, camp.window_end = data.window_start, data.window_end
     camp.max_per_day, camp.rate_per_minute = data.max_per_day, data.rate_per_minute
     camp.bounce_threshold = data.bounce_threshold
+    if data.delay_max < data.delay_min:
+        raise HTTPException(422, "Maximum delay must be greater than or equal to minimum delay")
+    camp.pacing_mode = data.pacing_mode
+    camp.delay_min, camp.delay_max = data.delay_min, data.delay_max
+    camp.jitter_percent = data.jitter_percent
+    camp.unsub_footer = data.unsub_footer
+    camp.next_send_at = None  # new pacing applies from the next email
 
 
 def audience_query(list_ids: list[int], states: list[str], cities: list[str], campaign_id: int | None = None):
@@ -187,6 +220,19 @@ async def audience_count(data: AudienceIn, session: AsyncSession = Depends(get_s
     return {"count": count}
 
 
+@router.post("/pacing")
+async def pacing_estimate(data: PacingIn, session: AsyncSession = Depends(get_session)):
+    """What a sending day looks like with these settings (gap between emails, per-mailbox gap, warnings)."""
+    q = select(SenderAccount).where(SenderAccount.id.in_(data.sender_ids or [0]), SenderAccount.is_active.is_(True))
+    senders = (await session.execute(q)).scalars().all()
+    today = date.fromisoformat(sender_day_key())
+    boxes = [pacing.Mailbox(effective_daily_limit(s, today), s.min_delay, s.max_delay) for s in senders]
+    return pacing.estimate(
+        data.pacing_mode, data.max_per_day, data.window_start, data.window_end, data.rate_per_minute,
+        boxes, data.delay_min, data.delay_max, data.jitter_percent,
+    )
+
+
 @router.post("/preview")
 async def preview(data: PreviewIn, session: AsyncSession = Depends(get_session)):
     ctx, is_sample = dict(SAMPLE_CONTEXT), True
@@ -195,7 +241,15 @@ async def preview(data: PreviewIn, session: AsyncSession = Depends(get_session))
         leads = (await session.execute(q)).scalars().all()
         if leads:
             ctx, is_sample = lead_context(random.choice(leads)), False
-    subject, text, html, _ = render_email(data.subject, data.body, data.is_html, ctx, None, seed=None)
+    sender = None
+    if data.sender_ids:
+        q = select(SenderAccount).where(SenderAccount.id.in_(data.sender_ids)).order_by(SenderAccount.id)
+        chosen = (await session.execute(q)).scalars().all()
+        sender = random.choice(chosen) if chosen else None
+    ctx.update(sender_context(sender) if sender else {"sender_name": "Your sender name", "sender_email": "you@yourdomain.com"})
+    subject, text, html, _ = render_email(
+        data.subject, data.body, data.is_html, ctx, None, seed=None, auto_footer=data.unsub_footer
+    )
     return {"subject": subject, "text": text, "html": html, "context": ctx, "is_sample_data": is_sample}
 
 
@@ -297,6 +351,7 @@ async def resume_campaign(campaign_id: int, session: AsyncSession = Depends(get_
     camp.pause_reason = ""
     camp.throttle_until = None
     camp.throttle_level = 0
+    camp.next_send_at = None
     await session.commit()
     return serialize(camp, await totals(session, campaign_id))
 

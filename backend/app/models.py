@@ -133,6 +133,14 @@ class Campaign(Base):
     max_per_day: Mapped[int] = mapped_column(Integer, default=500)
     rate_per_minute: Mapped[int] = mapped_column(Integer, default=10)
     bounce_threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # pacing: auto = spread max_per_day evenly over the window; custom = delay_min..delay_max per mailbox;
+    # sender = each mailbox's own min/max delay
+    pacing_mode: Mapped[str | None] = mapped_column(String(10), default="auto", nullable=True)
+    delay_min: Mapped[int | None] = mapped_column(Integer, default=60, nullable=True)  # seconds, per mailbox
+    delay_max: Mapped[int | None] = mapped_column(Integer, default=180, nullable=True)
+    jitter_percent: Mapped[int | None] = mapped_column(Integer, default=30, nullable=True)  # auto-mode randomness
+    unsub_footer: Mapped[bool | None] = mapped_column(Boolean, default=True, nullable=True)
+    next_send_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     # throttling state
     throttle_until: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     throttle_level: Mapped[int] = mapped_column(Integer, default=0)
