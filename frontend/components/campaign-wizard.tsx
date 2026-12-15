@@ -131,6 +131,19 @@ function toggle<T>(list: T[], item: T): T[] {
 export function CampaignWizard({ campaign }: { campaign?: Campaign }) {
   const router = useRouter();
   const editorRef = useRef<EditorHandle>(null);
+  const subjectRef = useRef<HTMLInputElement>(null);
+
+  /** Puts text into the subject at the cursor (or over the selection), then restores the cursor after it. */
+  const insertInSubject = (text: string) => {
+    const el = subjectRef.current;
+    const start = el?.selectionStart ?? form.subject.length;
+    const end = el?.selectionEnd ?? start;
+    set("subject", form.subject.slice(0, start) + text + form.subject.slice(end));
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(start + text.length, start + text.length);
+    });
+  };
   const audienceLocked = !!campaign && campaign.status !== "draft";
 
   const [step, setStep] = useState(audienceLocked ? 1 : 0);
@@ -466,9 +479,34 @@ export function CampaignWizard({ campaign }: { campaign?: Campaign }) {
               <Field label="Campaign name">
                 <Input value={form.name} maxLength={200} onChange={(e) => set("name", e.target.value)} placeholder="Texas carriers, week 1" />
               </Field>
-              <Field label="Subject" hint="Variables and spintax work here too.">
-                <Input value={form.subject} onChange={(e) => set("subject", e.target.value)} />
-              </Field>
+              <div className="space-y-2">
+                <Field label="Subject">
+                  <Input ref={subjectRef} value={form.subject} onChange={(e) => set("subject", e.target.value)} />
+                </Field>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted-foreground">Insert in subject:</span>
+                  {[...STANDARD_VARS, ...customVars].map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => insertInSubject(`{{${v}}}`)}
+                      className="rounded border bg-card px-1.5 py-0.5 font-mono text-[11px] hover:bg-secondary"
+                    >
+                      {`{{${v}}}`}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => insertInSubject("{Quick question|Question}")}
+                    className="rounded border bg-card px-1.5 py-0.5 font-mono text-[11px] hover:bg-secondary"
+                    title="Insert a spintax example"
+                  >
+                    {"{Quick question|Question}"}
+                  </button>
+                </div>
+              </div>
 
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
