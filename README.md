@@ -183,6 +183,16 @@ max-per-day and emails-per-minute, the sender's daily limit and cool-down, and t
 backs off (30s, 60s, … up to 15 min; 1 hour for a daily-quota error). Pause/Stop take effect on the
 next engine tick (`ENGINE_TICK_SECONDS`, 2s by default).
 
+### Adding leads by hand and list order
+
+Open a lead list and press **Add lead** to enter one lead (only the email is required) and choose its
+place: top of the list, end of the list, or a row number. Each row also has buttons to add a lead above
+it, move it to another row, or delete it. Rows can also be dragged by the grip next to the row number. Manual leads get the same checks as an import: an invalid
+address, a duplicate in the list or a suppressed address is refused.
+
+Campaigns queue leads in list order when you press Start, so a lead placed at row 1 is emailed first.
+A lead added after a campaign has started joins the next campaign, not the running one.
+
 ### Time between emails (pacing)
 
 Chosen per campaign on the Schedule step:

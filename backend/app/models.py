@@ -1,6 +1,6 @@
 from datetime import datetime
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import JSON, Boolean, DateTime, Float, Index, Integer, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column
 
 from .db import Base, utcnow
@@ -68,7 +68,15 @@ class Lead(Base):
     # active | invalid | bounced | complained | unsubscribed
     status: Mapped[str] = mapped_column(String(20), default="active")
     mx_valid: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    # Place in the list. NULL means "where the import put it" (ordered by id); leads added or moved by
+    # hand get a value between their neighbours. Always sort with lead_order().
+    position: Mapped[float | None] = mapped_column(Float, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+def lead_order():
+    """Sort key for a lead's place in its list (matches the ix_leads_list_order index)."""
+    return func.coalesce(Lead.position, Lead.id)
 
 
 class ImportJob(Base):

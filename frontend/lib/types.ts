@@ -51,6 +51,8 @@ export interface Lead {
   custom: Record<string, string>;
   status: string;
   mx_valid: boolean | null;
+  /** 1-based place in its list; null when the view is filtered or spans lists. */
+  row?: number | null;
 }
 
 export interface Paged<T> {

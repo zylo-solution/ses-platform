@@ -12,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ..config import settings
 from ..db import SessionLocal, get_session, iso, utcnow
-from ..models import Campaign, CampaignLead, Lead, SenderAccount, StatBucket, Suppression
+from ..models import Campaign, CampaignLead, Lead, SenderAccount, StatBucket, Suppression, lead_order
 from ..security import require_auth
 from ..services import pacing
 from ..services.engine import effective_daily_limit, sender_day_key, to_utc_naive
@@ -187,7 +187,9 @@ def audience_query(list_ids: list[int], states: list[str], cities: list[str], ca
         conds.append(
             ~exists().where(CampaignLead.campaign_id == campaign_id, CampaignLead.email == Lead.email)
         )
-    return select(func.min(Lead.id).label("lead_id"), Lead.email.label("email")).where(*conds).group_by(Lead.email)
+    return select(
+        func.min(Lead.id).label("lead_id"), Lead.email.label("email"), func.min(lead_order()).label("pos")
+    ).where(*conds).group_by(Lead.email)
 
 
 async def _get(session: AsyncSession, campaign_id: int) -> Campaign:
@@ -313,7 +315,7 @@ async def start_campaign(campaign_id: int, session: AsyncSession = Depends(get_s
         insert(CampaignLead).from_select(
             ["campaign_id", "lead_id", "email", "status", "queued_at", "attempts", "open_count", "click_count"],
             select(literal(campaign_id), sub.c.lead_id, sub.c.email, literal("queued"), literal(now),
-                   literal(0), literal(0), literal(0)).order_by(sub.c.lead_id),  # send in file order
+                   literal(0), literal(0), literal(0)).order_by(sub.c.pos, sub.c.lead_id),  # send in list order
             include_defaults=False,
         )
     )

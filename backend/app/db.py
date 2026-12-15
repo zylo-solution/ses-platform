@@ -51,6 +51,12 @@ ADDED_COLUMNS = [
     ("campaigns", "jitter_percent", "INTEGER", "30"),
     ("campaigns", "unsub_footer", "BOOLEAN", _TRUE),
     ("campaigns", "next_send_at", "TIMESTAMP", None),
+    ("leads", "position", "DOUBLE PRECISION", None),
+]
+
+# Indexes added after the first release (CREATE INDEX IF NOT EXISTS works on PostgreSQL and SQLite).
+ADDED_INDEXES = [
+    "CREATE INDEX IF NOT EXISTS ix_leads_list_order ON leads (list_id, (COALESCE(position, id)), id)",
 ]
 
 
@@ -63,6 +69,8 @@ def _add_missing_columns(conn) -> None:
             if default is not None:
                 ddl += f" DEFAULT {default}"
             conn.execute(text(ddl))
+    for ddl in ADDED_INDEXES:
+        conn.execute(text(ddl))
 
 
 async def init_db() -> None:
